@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>吸血鬼倖存者 - 手機觸控版</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #222;
+            touch-action: none; /* 禁止手機瀏覽器預設的滑動行為 */
+            font-family: 'Arial', sans-serif;
+            user-select: none; /* 禁止選取文字 */
+            -webkit-user-select: none;
+        }
+
+        canvas {
+            display: block;
+            background-color: #3a3a3a;
+            image-rendering: pixelated;
+        }
+
+        /* --- UI 層 (置頂) --- */
+        #ui-layer {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            z-index: 10;
+            pointer-events: none;
+            font-weight: bold;
+            text-shadow: 2px 2px 2px black;
+        }
+
+        #stats div { margin-bottom: 5px; font-size: 16px; }
+
+        #game-over {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 30px;
+            text-align: center;
+            border-radius: 10px;
+            pointer-events: auto;
+            border: 2px solid white;
+            display: none;
+            color: white;
+            z-index: 100;
+            width: 80%;
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 22px;
+            cursor: pointer;
+            background: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            margin-top: 20px;
+        }
+
+        /* --- 手機控制介面 --- */
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 0;
+            width: 100%;
+            height: 150px;
+            z-index: 20;
+            pointer-events: none; /* 讓點擊穿透到下面的區域，但子元素要開啟 */
+            display: flex;
+            justify-content: space-between;
+            padding: 0 40px;
+            box-sizing: border-box;
+        }
+
+        /* 虛擬搖桿區域 */
+        #joystick-zone {
+            width: 120px;
+            height: 120px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            position: relative;
+            pointer-events: auto; /* 開啟觸控 */
+            bottom: 20px;
+        }
+
+        /* 搖桿頭 */
+        #joystick-knob {
+            width: 50px;
+            height: 50px;
+            background: rgba(52, 152, 219, 0.8);
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 0 10px black;
+        }
+
+        /* 攻擊按鈕 */
+        #attack-btn {
+            width: 100px;
+            height: 100px;
+            background: rgba(231, 76, 60, 0.8); /* 紅色半透明 */
+            border: 4px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            pointer-events: auto; /* 開啟觸控 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 24px;
+            color: white;
+            font-weight: bold;
+            user-select: none;
+            bottom: 20px;
+            position: relative;
+        }
+        #attack-btn:active {
+            background: rgba(192, 57, 43, 0.9);
+            transform: scale(0.95);
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="stats">
+            <div>LV: <span id="level-display">1</span></div>
+            <div>HP: <span id="hp-display">100</span>/100</div>
+            <div>ATK: <span id="atk-display">10</span></div>
+            <div>EXP: <span id="exp-display">0</span>/<span id="next-exp-display">50</span></div>
+        </div>
+    </div>
+
+    <div id="game-over">
+        <h1 id="end-title">GAME OVER</h1>
+        <p id="end-msg"></p>
+        <button onclick="location.reload()">重新開始</button>
+    </div>
+
+    <div id="controls">
+        <div id="joystick-zone">
+            <div id="joystick-knob"></div>
+        </div>
+        <div id="attack-btn">ATK</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// --- 全螢幕設定 ---
+function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas(); // 初始化執行一次
+
+// --- 圖片資源 ---
+const assets = {
+    map: new Image(),
+    playerWalk: new Image(), playerAttack: new Image(),
+    enemy1Walk: new Image(), enemy2Walk: new Image(), enemy3Walk: new Image(),
+    bossWalk: new Image(), bossPhase2: new Image(),
+    slash: new Image(), bossSingle: new Image() 
+};
+
+assets.map.src = 'map.png';
+assets.playerWalk.src = 'player_walk.png';      
+assets.playerAttack.src = 'player_attack.png';  
+assets.enemy1Walk.src = 'enemy1_walk.png';
+assets.enemy2Walk.src = 'enemy2_walk.png';
+assets.enemy3Walk.src = 'enemy3_walk.png';
+assets.bossWalk.src = 'boss_walk.png';
+assets.bossPhase2.src = 'boss_phase2.png'; 
+assets.slash.src = 'slash.png';
+assets.bossSingle.src = 'boss.png'; 
+
+// --- 動畫設定 ---
+const ANIM = { frames: 4, ticksPerFrame: 6 };
+
+// --- 漂浮文字 ---
+class FloatingText {
+    constructor(text, x, y, color, size = 20) {
+        this.text = text; this.x = x + (Math.random()*20-10); this.y = y;
+        this.color = color; this.size = size; this.life = 60; this.velocity = -1.5; this.alpha = 1.0;
+    }
+    update() { this.y += this.velocity; this.life--; this.alpha = Math.max(0, this.life/60); }
+    draw(ctx) {
+        ctx.save(); ctx.globalAlpha = this.alpha;
+        ctx.font = `bold ${this.size}px Arial`; ctx.fillStyle = this.color;
+        ctx.strokeStyle = 'black'; ctx.lineWidth = 3;
+        ctx.strokeText(this.text, this.x, this.y); ctx.fillText(this.text, this.x, this.y);
+        ctx.restore();
+    }
+}
+
+// --- 遊戲狀態 ---
+let frame = 0;
+let isGameOver = false;
+let floatingTexts = []; 
+let levelUpEffect = { active: false, radius: 0, alpha: 0 }; 
+let bossWarning = { timer: 0, text: "警告：BOSS 出現！" };
+
+// --- 控制輸入 (改為支援觸控) ---
+const input = {
+    up: false, down: false, left: false, right: false, attack: false
+};
+
+// --- 主角 ---
+const player = {
+    x: canvas.width / 2, y: canvas.height / 2,
+    width: 57, height: 75,
+    speed: 4, color: '#3498db',
+    hp: 100, maxHp: 100, atk: 10, level: 1, exp: 0, nextLevelExp: 50, attackRange: 80,
+    facing: 'right', facingLeft: false, 
+    isAttacking: false, attackCooldown: 0,
+    frameIndex: 0, tickCount: 0   
+};
+
+let enemies = [];
+let projectiles = [];
+let boss = null;
+
+// --- 搖桿邏輯 (Touch Logic) ---
+const joystickZone = document.getElementById('joystick-zone');
+const joystickKnob = document.getElementById('joystick-knob');
+const attackBtn = document.getElementById('attack-btn');
+
+let joystickCenter = { x: 0, y: 0 };
+let touchId = null; // 追蹤搖桿的手指 ID
+
+// 攻擊按鈕事件
+attackBtn.addEventListener('touchstart', (e) => { e.preventDefault(); input.attack = true; });
+attackBtn.addEventListener('touchend', (e) => { e.preventDefault(); input.attack = false; });
+// 保留電腦鍵盤攻擊測試
+window.addEventListener('keydown', (e) => { if(e.key.toLowerCase() === 'a') input.attack = true; });
+window.addEventListener('keyup', (e) => { if(e.key.toLowerCase() === 'a') input.attack = false; });
+
+
+// 搖桿事件
+joystickZone.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const touch = e.changedTouches[0];
+    touchId = touch.identifier;
+    const rect = joystickZone.getBoundingClientRect();
+    joystickCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    updateJoystick(touch);
+});
+
+joystickZone.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === touchId) {
+            updateJoystick(e.changedTouches[i]);
+            break;
+        }
+    }
+});
+
+joystickZone.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === touchId) {
+            resetJoystick();
+            break;
+        }
+    }
+});
+
+function updateJoystick(touch) {
+    const maxDist = 40; // 搖桿最大移動距離
+    const dx = touch.clientX - joystickCenter.x;
+    const dy = touch.clientY - joystickCenter.y;
+    const angle = Math.atan2(dy, dx);
+    const dist = Math.min(Math.hypot(dx, dy), maxDist);
+
+    // 移動搖桿頭
+    const knobX = Math.cos(angle) * dist;
+    const knobY = Math.sin(angle) * dist;
+    joystickKnob.style.transform = `translate(calc(-50% + ${knobX}px), calc(-50% + ${knobY}px))`;
+
+    // 設定移動方向 (允許斜向)
+    // 這裡我們簡單判定上下左右，如果要更精準可以做 8 方向或 360 度移動
+    // 重置
+    input.up = input.down = input.left = input.right = false;
+
+    // 簡單的角度判定 (將圓分為四個扇形)
+    // -PI ~ PI
+    // Right: -PI/4 ~ PI/4
+    // Down: PI/4 ~ 3PI/4
+    // Left: 3PI/4 ~ PI 或 -PI ~ -3PI/4
+    // Up: -3PI/4 ~ -PI/4
+    
+    // 為了更好的手感，我們允許同時觸發 (斜向移動)
+    if (dist > 10) { // 死區
+        if (angle > -Math.PI * 5/8 && angle < -Math.PI * 3/8) input.up = true;
+        else if (angle > Math.PI * 3/8 && angle < Math.PI * 5/8) input.down = true;
+        else if (Math.abs(angle) > Math.PI * 7/8) input.left = true;
+        else if (Math.abs(angle) < Math.PI / 8) input.right = true;
+        
+        // 斜向處理
+        if (angle >= -Math.PI * 7/8 && angle <= -Math.PI * 5/8) { input.left = true; input.up = true; }
+        if (angle >= -Math.PI * 3/8 && angle <= -Math.PI * 1/8) { input.right = true; input.up = true; }
+        if (angle >= Math.PI * 1/8 && angle <= Math.PI * 3/8) { input.right = true; input.down = true; }
+        if (angle >= Math.PI * 5/8 && angle <= Math.PI * 7/8) { input.left = true; input.down = true; }
+    }
+}
+
+function resetJoystick() {
+    touchId = null;
+    joystickKnob.style.transform = `translate(-50%, -50%)`;
+    input.up = input.down = input.left = input.right = false;
+}
+
+// 保留鍵盤移動 (方便電腦測試)
+window.addEventListener('keydown', (e) => {
+    if(e.key === 'ArrowUp') input.up = true;
+    if(e.key === 'ArrowDown') input.down = true;
+    if(e.key === 'ArrowLeft') input.left = true;
+    if(e.key === 'ArrowRight') input.right = true;
+});
+window.addEventListener('keyup', (e) => {
+    if(e.key === 'ArrowUp') input.up = false;
+    if(e.key === 'ArrowDown') input.down = false;
+    if(e.key === 'ArrowLeft') input.left = false;
+    if(e.key === 'ArrowRight') input.right = false;
+});
+
+// --- 繪製函式 ---
+function drawSprite(img, x, y, w, h, frameIndex, totalFrames, facingLeft, alpha = 1.0) {
+    if (!img.complete || img.naturalHeight === 0) {
+        ctx.save(); ctx.globalAlpha = alpha; ctx.fillRect(x, y, w, h); ctx.restore(); return;
+    }
+    const frameWidth = img.width / totalFrames; 
+    const frameHeight = img.height;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x + w / 2, y + h / 2);
+    if (facingLeft) ctx.scale(-1, 1);
+    ctx.drawImage(img, frameIndex * frameWidth, 0, frameWidth, frameHeight, -w / 2, -h / 2, w, h);
+    ctx.restore();
+}
+
+function rectIntersect(r1, r2) {
+    return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+}
+
+function updateUI() {
+    document.getElementById('hp-display').innerText = Math.floor(player.hp);
+    document.getElementById('level-display').innerText = player.level;
+    document.getElementById('atk-display').innerText = player.atk;
+    document.getElementById('exp-display').innerText = player.exp;
+    document.getElementById('next-exp-display').innerText = player.nextLevelExp;
+}
+
+function endGame(win) {
+    isGameOver = true;
+    const box = document.getElementById('game-over');
+    const title = document.getElementById('end-title');
+    const msg = document.getElementById('end-msg');
+    box.style.display = 'block';
+    if (win) { title.innerText = "恭喜通關！"; title.style.color = "#2ecc71"; msg.innerText = "你擊敗了最終 BOSS！"; } 
+    else { title.innerText = "GAME OVER"; title.style.color = "#e74c3c"; msg.innerText = "你力盡倒下了..."; }
+}
+
+function levelUp() {
+    if (player.level >= 10) return;
+    player.level++; player.hp = player.maxHp; player.atk += 5; player.attackRange += 10;
+    player.nextLevelExp = Math.floor(player.nextLevelExp * 1.5);
+    
+    levelUpEffect = { active: true, radius: 20, alpha: 1.0 };
+    floatingTexts.push(new FloatingText("LEVEL UP!", player.x, player.y - 60, "#FFD700", 30)); 
+    setTimeout(() => floatingTexts.push(new FloatingText("HP RESTORED", player.x, player.y - 40, "#2ecc71", 20)), 200); 
+    setTimeout(() => floatingTexts.push(new FloatingText("ATK UP!", player.x, player.y - 20, "#e74c3c", 20)), 400); 
+
+    updateUI();
+    if (player.level === 10) spawnBoss();
+}
+
+function gainExp(amount) {
+    if (player.level >= 10) return;
+    player.exp += amount;
+    if (player.exp >= player.nextLevelExp) { player.exp -= player.nextLevelExp; levelUp(); }
+    updateUI();
+}
+
+function spawnBoss() {
+    boss = {
+        x: canvas.width / 2, y: -100, width: 96, height: 96,
+        hp: 1000, maxHp: 1000, speed: 1.0, color: '#8e44ad',
+        attackTimer: 0, hitTimer: 0,
+        img: assets.bossWalk, frameIndex: 0, tickCount: 0, facingLeft: false, isDead: false, alpha: 1.0 
+    };
+    projectiles = []; 
+    bossWarning.timer = 180; 
+}
+
+function spawnEnemy() {
+    if (boss) return;
+    let x, y;
+    if (Math.random() < 0.5) { x = Math.random() < 0.5 ? -50 : canvas.width + 50; y = Math.random() * canvas.height; } 
+    else { x = Math.random() * canvas.width; y = Math.random() < 0.5 ? -50 : canvas.height + 50; }
+    
+    const rand = Math.random();
+    let type = 'melee';
+    let stats = { hp: 10, speed: 2, color: '#2ecc71', exp: 10, img: assets.enemy1Walk };
+    if (rand > 0.5 && rand < 0.8) { stats = { hp: 30, speed: 1.5, color: '#f1c40f', exp: 25, img: assets.enemy2Walk }; } 
+    else if (rand >= 0.8) { type = 'ranged'; stats = { hp: 50, speed: 1.2, color: '#e74c3c', exp: 50, img: assets.enemy3Walk }; }
+    
+    enemies.push({
+        x: x, y: y, width: 48, height: 48,
+        hp: stats.hp, maxHp: stats.hp, speed: stats.speed, color: stats.color, exp: stats.exp,
+        type: type, img: stats.img, attackTimer: 0, hitTimer: 0,
+        frameIndex: 0, tickCount: 0, facingLeft: false, isDead: false, alpha: 1.0 
+    });
+}
+
+// --- 主迴圈 ---
+function gameLoop() {
+    if (isGameOver) return;
+    
+    // 繪製地圖 (隨畫布大小縮放)
+    if (assets.map.complete && assets.map.naturalHeight !== 0) {
+        // 使用 drawImage 平鋪或拉伸，這裡用拉伸填滿
+        ctx.drawImage(assets.map, 0, 0, canvas.width, canvas.height);
+    } else {
+        ctx.fillStyle = '#3a3a3a'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    
+    frame++;
+
+    // 1. 主角移動 (使用 input 變數)
+    let moved = false;
+    if (input.up) { player.y -= player.speed; player.facing = 'up'; moved = true; }
+    if (input.down) { player.y += player.speed; player.facing = 'down'; moved = true; }
+    if (input.left) { player.x -= player.speed; player.facing = 'left'; player.facingLeft = true; moved = true; }
+    if (input.right) { player.x += player.speed; player.facing = 'right'; player.facingLeft = false; moved = true; }
+    player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+    player.y = Math.max(0, Math.min(canvas.height - player.height, player.y));
+
+    // 2. 主角攻擊
+    if (input.attack && player.attackCooldown <= 0) {
+        player.isAttacking = true;
+        player.attackCooldown = 25; 
+        player.frameIndex = 0; 
+        
+        let attackRect = { x: 0, y: 0, w: 0, h: 0 };
+        const range = player.attackRange;
+        const slashW = range; const slashH = range * 2; 
+
+        if (player.facing === 'right') attackRect = { x: player.x + player.width, y: player.y + player.height/2 - slashH/2, w: slashW, h: slashH };
+        else if (player.facing === 'left') attackRect = { x: player.x - slashW, y: player.y + player.height/2 - slashH/2, w: slashW, h: slashH };
+        else if (player.facing === 'up') attackRect = { x: player.x + player.width/2 - slashH/2, y: player.y - slashW, w: slashH, h: slashW };
+        else if (player.facing === 'down') attackRect = { x: player.x + player.width/2 - slashH/2, y: player.y + player.height, w: slashH, h: slashW };
+        
+        for (let i = 0; i < enemies.length; i++) {
+            let enemy = enemies[i];
+            if (!enemy.isDead && rectIntersect(attackRect, {x: enemy.x, y: enemy.y, w: enemy.width, h: enemy.height})) {
+                enemy.hp -= player.atk; enemy.hitTimer = 5;
+                floatingTexts.push(new FloatingText(player.atk, enemy.x + enemy.width/2, enemy.y, "#fff", 24));
+                if (enemy.hp <= 0) { enemy.hp = 0; enemy.isDead = true; gainExp(enemy.exp); }
+            }
+        }
+        if (boss && !boss.isDead && rectIntersect(attackRect, {x: boss.x, y: boss.y, w: boss.width, h: boss.height})) {
+            boss.hp -= player.atk; boss.hitTimer = 5;
+            floatingTexts.push(new FloatingText(player.atk, boss.x + boss.width/2, boss.y, "#ffcc00", 30));
+            if (boss.hp <= 0) { boss.hp = 0; boss.isDead = true; }
+        }
+    }
+    if (player.attackCooldown > 0) player.attackCooldown--;
+    if (player.attackCooldown < 5) player.isAttacking = false;
+
+    // 主角動畫
+    player.tickCount++;
+    if (player.tickCount > ANIM.ticksPerFrame) {
+        player.tickCount = 0;
+        if (player.isAttacking || moved) player.frameIndex = (player.frameIndex + 1) % ANIM.frames;
+        else player.frameIndex = 0;
+    }
+
+    // 繪製升級特效
+    if (levelUpEffect.active) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(player.x + player.width/2, player.y + player.height/2, levelUpEffect.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 215, 0, ${levelUpEffect.alpha})`;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.restore();
+        levelUpEffect.radius += 5; levelUpEffect.alpha -= 0.03;
+        if (levelUpEffect.alpha <= 0) levelUpEffect.active = false;
+    }
+
+    // 繪製主角
+    ctx.save();
+    let currentSheet = player.isAttacking ? assets.playerAttack : assets.playerWalk;
+    drawSprite(currentSheet, player.x, player.y, player.width, player.height, player.frameIndex, ANIM.frames, player.facingLeft);
+
+    // 繪製劍氣
+    if (player.isAttacking) {
+        const cx = player.x + player.width / 2; const cy = player.y + player.height / 2;
+        const slashW = player.attackRange; const slashH = player.attackRange * 2;   
+        ctx.save(); ctx.translate(cx, cy);
+        let rotation = 0;
+        if (player.facing === 'down') rotation = Math.PI / 2;
+        if (player.facing === 'left') rotation = Math.PI;
+        if (player.facing === 'up') rotation = -Math.PI / 2;
+        ctx.rotate(rotation);
+        if (assets.slash.complete && assets.slash.naturalHeight !== 0) ctx.drawImage(assets.slash, 0, -slashH/2, slashW, slashH);
+        else { ctx.beginPath(); ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'; ctx.lineWidth = 4; ctx.arc(0, 0, player.attackRange, -Math.PI/4, Math.PI/4); ctx.stroke(); }
+        ctx.restore();
+    }
+    ctx.restore();
+
+    // 怪物
+    if (frame % 60 === 0) spawnEnemy();
+    for (let i = enemies.length - 1; i >= 0; i--) {
+        let enemy = enemies[i];
+        if (enemy.isDead) {
+            enemy.alpha -= 0.05; if (enemy.alpha <= 0) { enemies.splice(i, 1); }
+            drawSprite(enemy.img, enemy.x, enemy.y, enemy.width, enemy.height, enemy.frameIndex, ANIM.frames, enemy.facingLeft, enemy.alpha);
+            continue; 
+        }
+        const dx = player.x - enemy.x; const dy = player.y - enemy.y; const dist = Math.sqrt(dx*dx + dy*dy);
+        enemy.facingLeft = dx < 0;
+        enemy.tickCount++;
+        if (enemy.tickCount > ANIM.ticksPerFrame) { enemy.tickCount = 0; enemy.frameIndex = (enemy.frameIndex + 1) % ANIM.frames; }
+        if (enemy.type === 'ranged') {
+            if (dist > 250) { enemy.x += (dx/dist)*enemy.speed; enemy.y += (dy/dist)*enemy.speed; }
+            else if (dist < 150) { enemy.x -= (dx/dist)*enemy.speed; enemy.y -= (dy/dist)*enemy.speed; }
+            enemy.attackTimer++;
+            if (enemy.attackTimer > 120) {
+                const angle = Math.atan2(dy, dx);
+                projectiles.push({x: enemy.x+24, y: enemy.y+24, vx: Math.cos(angle)*3, vy: Math.sin(angle)*3, size: 6, color: 'orange'});
+                enemy.attackTimer = 0;
+            }
+        } else { if (dist > 0) { enemy.x += (dx/dist)*enemy.speed; enemy.y += (dy/dist)*enemy.speed; } }
+        if (dist < 30) { 
+            player.hp -= 10; updateUI(); floatingTexts.push(new FloatingText("-10", player.x + player.width/2, player.y, "red", 20));
+            enemy.isDead = true; if (player.hp <= 0) endGame(false); 
+        }
+        if (enemy.hitTimer > 0) { ctx.save(); ctx.fillStyle = 'white'; ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height); ctx.restore(); enemy.hitTimer--; } 
+        else { drawSprite(enemy.img, enemy.x, enemy.y, enemy.width, enemy.height, enemy.frameIndex, ANIM.frames, enemy.facingLeft, 1.0); }
+        ctx.fillStyle = 'red'; ctx.fillRect(enemy.x, enemy.y - 8, enemy.width, 4);
+        ctx.fillStyle = '#0f0'; ctx.fillRect(enemy.x, enemy.y - 8, enemy.width * (enemy.hp/enemy.maxHp), 4);
+    }
+
+    // Boss
+    if (boss) {
+        if (boss.isDead) {
+            boss.alpha -= 0.02; if (boss.alpha <= 0) endGame(true); 
+            let deadImg = (boss.hp <= boss.maxHp / 2 && assets.bossPhase2.complete) ? assets.bossPhase2 : assets.bossWalk;
+            drawSprite(deadImg, boss.x, boss.y, boss.width, boss.height, boss.frameIndex, ANIM.frames, boss.facingLeft, boss.alpha);
+        } else {
+            const dx = player.x - boss.x; const dy = player.y - boss.y; const dist = Math.sqrt(dx*dx + dy*dy);
+            const isPhase2 = boss.hp <= boss.maxHp / 2; const speed = isPhase2 ? boss.speed * 1.5 : boss.speed;
+            boss.facingLeft = dx < 0;
+            boss.tickCount++;
+            if (boss.tickCount > ANIM.ticksPerFrame) { boss.tickCount = 0; boss.frameIndex = (boss.frameIndex + 1) % ANIM.frames; }
+            if (dist > 200) { boss.x += (dx/dist)*speed; boss.y += (dy/dist)*speed; }
+            boss.attackTimer++;
+            if (boss.attackTimer > (isPhase2 ? 70 : 90)) {
+                const baseAngle = Math.atan2(dy, dx);
+                if (isPhase2) { for (let i=0; i<18; i++) { const a = baseAngle + (Math.PI*2/18)*i; projectiles.push({x: boss.x+48, y: boss.y+48, vx: Math.cos(a)*6, vy: Math.sin(a)*6, size: 8, color: 'darkred'}); } } 
+                else { for (let i=-2; i<=2; i++) { const a = baseAngle + i*0.2; projectiles.push({x: boss.x+48, y: boss.y+48, vx: Math.cos(a)*5, vy: Math.sin(a)*5, size: 10, color: 'purple'}); } }
+                boss.attackTimer = 0;
+            }
+            if (boss.hitTimer > 0) { ctx.save(); ctx.fillStyle = 'white'; ctx.fillRect(boss.x, boss.y, boss.width, boss.height); ctx.restore(); boss.hitTimer--; } 
+            else { 
+                let bossImgToDraw;
+                if (isPhase2 && assets.bossPhase2.complete && assets.bossPhase2.naturalHeight !== 0) bossImgToDraw = assets.bossPhase2;
+                else bossImgToDraw = assets.bossWalk.complete ? assets.bossWalk : assets.bossSingle;
+                drawSprite(bossImgToDraw, boss.x, boss.y, boss.width, boss.height, boss.frameIndex, ANIM.frames, boss.facingLeft, 1.0);
+                if (isPhase2) { ctx.strokeStyle='red'; ctx.lineWidth=3; ctx.strokeRect(boss.x-5, boss.y-5, boss.width+10, boss.height+10); }
+            }
+            ctx.fillStyle = 'red'; ctx.fillRect(boss.x, boss.y - 10, boss.width, 6); 
+            ctx.fillStyle = '#0f0'; ctx.fillRect(boss.x, boss.y - 10, boss.width * (boss.hp/boss.maxHp), 6);
+        }
+    }
+
+    // 子彈
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        let p = projectiles[i]; p.x += p.vx; p.y += p.vy;
+        ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
+        if (Math.sqrt((p.x-(player.x+player.width/2))**2 + (p.y-(player.y+player.height/2))**2) < 24) { 
+            player.hp -= 10; updateUI(); floatingTexts.push(new FloatingText("-10", player.x + player.width/2, player.y, "red", 20));
+            projectiles.splice(i, 1); if (player.hp <= 0) endGame(false); continue; 
+        }
+        if (p.x<-50 || p.x>canvas.width+50 || p.y<-50 || p.y>canvas.height+50) projectiles.splice(i, 1);
+    }
+
+    // 飄字
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        let ft = floatingTexts[i]; ft.update(); ft.draw(ctx); if (ft.life <= 0) { floatingTexts.splice(i, 1); }
+    }
+
+    // Boss 警告
+    if (bossWarning.timer > 0) {
+        ctx.save();
+        ctx.font = "bold 50px Arial";
+        ctx.fillStyle = `rgba(255, 0, 0, ${Math.min(1.0, bossWarning.timer / 30)})`;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(1.0, bossWarning.timer / 30)})`;
+        ctx.lineWidth = 3;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.strokeText(bossWarning.text, canvas.width / 2, canvas.height / 2);
+        ctx.fillText(bossWarning.text, canvas.width / 2, canvas.height / 2);
+        ctx.restore();
+        bossWarning.timer--;
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+updateUI();
+gameLoop();
+</script>
+</body>
+</html>
